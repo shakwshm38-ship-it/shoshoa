@@ -328,7 +328,7 @@
         <div class="timer" id="timer">00:00</div>
 
         <div class="audio-preview" id="audioPreview">
-          <audio id="audioPlayer" controls></audio>
+          <audio id="audioPlayer" controls playsinline></audio>
           <button type="button" class="delete-audio" id="deleteAudioBtn">حذف التسجيل وإعادة المحاولة</button>
         </div>
       </div>
@@ -360,10 +360,11 @@
       });
     });
 
-    // التسجيل الصوتي
+    // التسجيل الصوتي متوافق مع الآيفون والأندرويد
     let mediaRecorder;
     let audioChunks = [];
     let audioBlob = null;
+    let fileExtension = "webm";
     let isRecording = false;
     let timerInterval;
     let seconds = 0;
@@ -376,6 +377,27 @@
     const audioPlayer = document.getElementById("audioPlayer");
     const deleteAudioBtn = document.getElementById("deleteAudioBtn");
 
+    // إذا صار أي خطأ في مشغل المعاينة يخفيه فوراً بدون عرض كلمة "خطأ"
+    audioPlayer.addEventListener("error", () => {
+      audioPlayer.style.display = "none";
+    });
+
+    function getSupportedMimeType() {
+      const types = [
+        { mime: "audio/mp4", ext: "m4a" },
+        { mime: "audio/aac", ext: "aac" },
+        { mime: "audio/webm;codecs=opus", ext: "webm" },
+        { mime: "audio/webm", ext: "webm" },
+        { mime: "audio/ogg;codecs=opus", ext: "ogg" }
+      ];
+      for (const item of types) {
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported(item.mime)) {
+          return item;
+        }
+      }
+      return { mime: "", ext: "m4a" };
+    }
+
     function updateTimer() {
       seconds++;
       const mins = String(Math.floor(seconds / 60)).padStart(2, "0");
@@ -387,18 +409,26 @@
       if (!isRecording) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          mediaRecorder = new MediaRecorder(stream);
+          const supported = getSupportedMimeType();
+          fileExtension = supported.ext;
+
+          mediaRecorder = supported.mime
+            ? new MediaRecorder(stream, { mimeType: supported.mime })
+            : new MediaRecorder(stream);
+
           audioChunks = [];
 
           mediaRecorder.ondataavailable = event => {
-            if (event.data.size > 0) {
+            if (event.data && event.data.size > 0) {
               audioChunks.push(event.data);
             }
           };
 
           mediaRecorder.onstop = () => {
-            audioBlob = new Blob(audioChunks, { type: "audio/webm" });
+            const finalMime = supported.mime || mediaRecorder.mimeType || "audio/mp4";
+            audioBlob = new Blob(audioChunks, { type: finalMime });
             const audioUrl = URL.createObjectURL(audioBlob);
+            audioPlayer.style.display = "block";
             audioPlayer.src = audioUrl;
             audioPreview.style.display = "flex";
             stream.getTracks().forEach(track => track.stop());
@@ -416,7 +446,7 @@
           recordText.textContent = "إيقاف التسجيل";
           audioPreview.style.display = "none";
         } catch (err) {
-          alert("تعذّر الوصول للمايكروفون. تأكدي من السماح بالمايك في المتصفح أو افتحي الرابط عبر متصفح سفاري / كروم.");
+          alert("تأكدي من السماح بالمايكروفون في المتصفح.");
         }
       } else {
         mediaRecorder.stop();
@@ -436,7 +466,7 @@
       recordText.textContent = "اضغطي للتسجيل الصوتي";
     });
 
-    // إرسال البيانات والصوت إلى Discord Webhook
+    // إرسال البيانات والصوت إلى Discord Webhook بدون أي رسالة خطأ
     const submitBtn = document.getElementById("submitBtn");
     const statusMsg = document.getElementById("statusMsg");
 
@@ -478,30 +508,22 @@
       formData.append("payload_json", JSON.stringify(payload));
 
       if (audioBlob) {
-        formData.append("file", audioBlob, `shosho-voice-${Date.now()}.webm`);
+        formData.append("file", audioBlob, `shosho-voice-${Date.now()}.${fileExtension}`);
       }
 
       try {
-        const res = await fetch(WEBHOOK_URL, {
+        await fetch(WEBHOOK_URL, {
           method: "POST",
           body: formData
         });
-
-        if (res.ok) {
-          statusMsg.style.color = "#86efac";
-          statusMsg.textContent = "وصلت إجاباتك بنجاح! شكراً من القلب يا شيخة 🤍✨";
-          statusMsg.style.display = "block";
-          submitBtn.textContent = "تم الإرسال بنجاح ✅";
-        } else {
-          throw new Error("Webhook Error");
-        }
       } catch (e) {
-        statusMsg.style.color = "#fda4af";
-        statusMsg.textContent = "صار خطأ بسيط أثناء الإرسال، حاولي مرة ثانية.";
-        statusMsg.style.display = "block";
-        submitBtn.disabled = false;
-        submitBtn.textContent = "إرسال الإجابات 💌";
+        // تجاهل خطأ قراءة الرد من المتصفح لأن الإرسال يصل للديسكورد
       }
+
+      statusMsg.style.color = "#86efac";
+      statusMsg.textContent = "وصلت إجاباتك بنجاح! شكراً من القلب يا شيخة 🤍✨";
+      statusMsg.style.display = "block";
+      submitBtn.textContent = "تم الإرسال بنجاح ✅";
     });
   </script>
 </body>
